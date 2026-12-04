@@ -9,6 +9,7 @@ import { Body, Button, Card, Chip, Field, FieldTag, Label, Notice, s, Screen, Sk
 import { forgetCached, updateCached } from "@/lib/cache";
 import { money, WHY_HIDDEN } from "@/lib/format";
 import { PhotoEditor } from "@/components/PhotoEditor";
+import ShopCategoryPicker from "@/components/ShopCategoryPicker";
 import { ProductImage } from "@/components/ProductImage";
 import { canAdjust, cropPhoto, fileBytes, loadStoredPhoto, makeOriginal, prepareProductPhoto } from "@/lib/photos";
 import { supabase } from "@/lib/supabase";
@@ -18,7 +19,7 @@ import { toast } from "@/lib/toast";
 const EMPTY = {
   name: "", displayName: "", description: "", brand: "", price: "", stockQty: "", sellingType: "UNIT",
   unitName: "", merchantSku: "", maxDeliveryQty: "", prepTimeMinutes: "", categoryId: null, onSale: false, trackStock: true,
-  productKind: null,
+  productKind: null, shopCategory: null,
 };
 
 /** COOKED_FOOD: made to order (Express delivery only, needs a photo and a menu section to be on sale). GOODS: packaged or ready item. */
@@ -34,7 +35,7 @@ const toText = (v) => (v == null ? "" : String(v));
 const toNumber = (v) => (v === "" || v == null ? null : Number(String(v).replace(/,/g, "")));
 
 /** Fields a POS product may change; everything else comes from Hatid POS. */
-const POS_FIELDS = ["displayName", "description", "categoryId", "maxDeliveryQty", "prepTimeMinutes"];
+const POS_FIELDS = ["displayName", "description", "categoryId", "maxDeliveryQty", "prepTimeMinutes", "shopCategory"];
 
 const UPLOAD_FAILED = "The photo did not upload. Check your connection and try again.";
 
@@ -405,6 +406,7 @@ export default function ProductScreen() {
       price: toText(p.price), stockQty: toText(p.stockQty), sellingType: p.sellingType || "UNIT", unitName: toText(p.unitName),
       merchantSku: toText(p.merchantSku), maxDeliveryQty: toText(p.maxDeliveryQty), prepTimeMinutes: toText(p.prepTimeMinutes || ""),
       categoryId: p.categoryId, onSale: p.onSale, trackStock: p.trackStock !== false, productKind: p.productKind || null,
+      shopCategory: p.shopCategory || null,
     });
     setStockInput(toText(p.stockQty));
   }, [loaded.data]);
@@ -435,6 +437,8 @@ export default function ProductScreen() {
       merchantSku: f.merchantSku.trim() || null, maxDeliveryQty: toNumber(f.maxDeliveryQty), prepTimeMinutes: toNumber(f.prepTimeMinutes),
       categoryId: f.categoryId, onSale: f.onSale, trackStock: cooked ? false : f.trackStock,
       productKind: kind,
+      // Cooked food is always in Food on the customer app.
+      shopCategory: cooked ? null : f.shopCategory,
       ...(cooked ? { sellingType: "UNIT", prepTimeMinutes: toNumber(f.prepTimeMinutes) ?? storePrep } : {}),
     };
     if (creating) {
@@ -673,6 +677,11 @@ export default function ProductScreen() {
           </View>
         ) : null}
       </Card>
+
+      {!cooked ? (
+        <ShopCategoryPicker call={call} keyFor={keyFor} storeId={storeId} name={f.displayName.trim() || f.name || product?.name || ""}
+          value={f.shopCategory} onChange={set("shopCategory")} canEdit={canEdit} />
+      ) : null}
 
       <Card>
         {!cooked ? <Field label="Most per delivery order" optional hint="The most a customer can get in one delivery, e.g. 2 for a 25 kg rice sack. Empty means no limit." keyboardType="number-pad" value={f.maxDeliveryQty} onChangeText={set("maxDeliveryQty")} editable={canEdit} /> : null}

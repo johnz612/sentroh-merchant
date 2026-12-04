@@ -1,6 +1,6 @@
 import * as Location from "expo-location";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/AppText";
 
@@ -16,7 +16,12 @@ import { C } from "@/lib/theme";
 export default function Register() {
   const load = useSession((st) => st.load);
   const phone = useSession((st) => st.phone);
-  const [f, setF] = useState({ ownerName: "", businessName: "", merchantType: "RETAIL_GOODS", addressLine1: "", barangay: "", municipality: "", province: "" });
+  const [f, setF] = useState({ ownerName: "", businessName: "", merchantType: "RETAIL_GOODS", shopCategory: null, addressLine1: "", barangay: "", municipality: "", province: "" });
+  // Sentroh's categories, for "What do you mainly sell?" (optional; Sentroh can set it later).
+  const [shopCats, setShopCats] = useState([]);
+  useEffect(() => {
+    api("/api/v1/marketplace/shop-categories?all=true").then((r) => setShopCats((r.categories || []).filter((c) => !["OTHER", "FOOD"].includes(c.key)))).catch(() => {});
+  }, []);
   const [pin, setPin] = useState(null);
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -67,7 +72,10 @@ export default function Register() {
         method: "POST",
         body: {
           ownerName: f.ownerName,
-          store: { businessName: f.businessName, merchantType: f.merchantType },
+          store: {
+            businessName: f.businessName, merchantType: f.merchantType,
+            shopCategory: f.merchantType === "FOOD_RESTAURANT" ? "FOOD" : f.shopCategory || undefined,
+          },
           branch: { addressLine1: f.addressLine1, barangay: f.barangay, municipality: f.municipality, province: f.province, latitude: pin.latitude, longitude: pin.longitude },
         },
       });
@@ -98,6 +106,19 @@ export default function Register() {
           <Chip label="Store / retail" active={f.merchantType === "RETAIL_GOODS"} onPress={() => set("merchantType")("RETAIL_GOODS")} />
           <Chip label="Restaurant / food" active={f.merchantType === "FOOD_RESTAURANT"} onPress={() => set("merchantType")("FOOD_RESTAURANT")} />
         </View>
+        {f.merchantType === "RETAIL_GOODS" && shopCats.length ? (
+          <>
+            <Text style={s.label}>What do you mainly sell?</Text>
+            <Text style={[s.sub, { marginBottom: 4 }]}>Where customers find your products on Sentroh. You can change it later and choose per product.</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: 12 }}>
+              {shopCats.map((c) => (
+                <View key={c.key} style={{ marginBottom: 8 }}>
+                  <Chip label={c.label} active={f.shopCategory === c.key} onPress={() => set("shopCategory")(f.shopCategory === c.key ? null : c.key)} />
+                </View>
+              ))}
+            </View>
+          </>
+        ) : null}
       </Card>
 
       <Card>

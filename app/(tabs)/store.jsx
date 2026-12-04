@@ -12,6 +12,7 @@ import { unregisterPush } from "@/lib/push";
 import { useSession } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 import { C } from "@/lib/theme";
+import { StoreShopCategory } from "@/components/ShopCategoryPicker";
 
 const PAUSES = [["30", "30 min"], ["60", "1 hour"], ["120", "2 hours"], ["END_OF_DAY", "Rest of today"]];
 
@@ -158,6 +159,8 @@ export default function Store() {
         {!canEdit ? <Text style={[s.sub, { marginTop: 8 }]}>Only the owner or a manager can change these.</Text> : null}
       </Card>
       <Notice error={failure} />
+
+      <StoreShopCategory call={call} keyFor={keyFor} storeId={storeId} canEdit={canEdit} onError={setFailure} />
 
       <Card>
         <Label>New products start as</Label>
