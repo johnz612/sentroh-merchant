@@ -221,8 +221,14 @@ export default function Products() {
   const selecting = allMatching || selected.size > 0;
   const isSelected = (id) => (allMatching ? !except.has(id) : selected.has(id));
   const [bulkBusy, setBulkBusy] = useState(false);
-  // Result of a bulk change: stays on screen until closed (a toast is gone before it can be read).
+  // Result of a bulk change: stays on screen long enough to read (a toast is gone too fast).
   const [result, setResult] = useState(null);
+  // Closes by itself after 30 seconds; ✕ closes it sooner.
+  useEffect(() => {
+    if (!result) return undefined;
+    const t = setTimeout(() => setResult(null), 30000);
+    return () => clearTimeout(t);
+  }, [result]);
   const select = useCallback((id) => {
     if (allMatching) return setExcept((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
     setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
