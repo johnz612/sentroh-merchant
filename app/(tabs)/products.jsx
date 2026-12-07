@@ -23,10 +23,13 @@ const VIEWS = [
 ];
 
 
-const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, toggling }) {
+const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, toggling, selecting, selected, onSelect }) {
   return (
-    <Pressable onPress={() => onOpen(p.id)} onPressIn={() => onPrefetch(p.id)} accessibilityRole="button">
-      <View style={[s.card, s.row, { paddingVertical: 10 }]}>
+    <Pressable onPress={() => (selecting ? onSelect(p.id) : onOpen(p.id))} onPressIn={() => !selecting && onPrefetch(p.id)}
+      onLongPress={() => onSelect(p.id)} delayLongPress={350}
+      accessibilityRole={selecting ? "checkbox" : "button"} accessibilityState={selecting ? { checked: selected } : undefined}>
+      <View style={[s.card, s.row, { paddingVertical: 10 }, selected ? { borderColor: C.ink, borderWidth: 2 } : null]}>
+        {selecting ? <Ionicons name={selected ? "checkbox" : "square-outline"} size={24} color={C.ink} style={{ marginRight: 10 }} /> : null}
         {p.thumbnailUrl || p.imageUrl
           ? <ProductImage uri={p.thumbnailUrl || p.imageUrl} style={{ width: 52, height: 52, borderRadius: 8, marginRight: 12 }} recyclingKey={p.id} transition={100} />
           : <View style={{ width: 52, height: 52, borderRadius: 8, marginRight: 12, backgroundColor: C.paper, alignItems: "center", justifyContent: "center" }}><Ionicons name="image-outline" size={22} color={C.inkSoft} /></View>}
@@ -43,8 +46,12 @@ const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, t
           ) : null}
           {p.hiddenReason === "HIDDEN_BY_SENTROH" && p.hiddenBySentrohReason ? <Text style={[s.sub, { color: C.red }]}>{p.hiddenBySentrohReason}</Text> : null}
         </View>
-        <Switch value={p.onSale} onValueChange={(v) => onToggle(p, v)} disabled={toggling}
-          trackColor={{ true: C.teal, false: "#CFCFCA" }} thumbColor="#fff" accessibilityLabel={`On sale: ${p.name}`} />
+        {selecting ? (
+          <Text style={[s.sub, { fontWeight: "700", color: p.onSale ? C.green : C.inkSoft }]}>{p.onSale ? "On" : "Off"}</Text>
+        ) : (
+          <Switch value={p.onSale} onValueChange={(v) => onToggle(p, v)} disabled={toggling}
+            trackColor={{ true: C.teal, false: "#CFCFCA" }} thumbColor="#fff" accessibilityLabel={`On sale: ${p.name}`} />
+        )}
       </View>
     </Pressable>
   );
@@ -55,7 +62,7 @@ const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, t
  * product tools such as turning a whole POS group on. Kept apart from the product list so
  * these never look like the categories customers browse.
  */
-function ProductsPanel({ open, view, onView, onClose, onPosGroups }) {
+function ProductsPanel({ open, view, onView, onClose, onPosGroups, onSelectMode }) {
   const width = Math.min(320, Dimensions.get("window").width * 0.82);
   const x = useRef(new Animated.Value(-width)).current;
   useEffect(() => {
@@ -89,8 +96,10 @@ function ProductsPanel({ open, view, onView, onClose, onPosGroups }) {
               ))}
               <View style={{ height: 1, backgroundColor: C.line, marginVertical: 12, marginHorizontal: 16 }} />
               <Text style={[s.label, { paddingHorizontal: 16, marginBottom: 4 }]}>TOOLS</Text>
-              <Row label="Turn on by POS group" sub="Put a whole POS category on sale at once" icon="layers-outline"
+              <Row label="Turn on by POS group" sub="Many POS groups at once (only items with stock)" icon="layers-outline"
                 onPress={() => { onClose(); onPosGroups(); }} />
+              <Row label="Select products" sub="Tick many, then turn them on or off together. Tip: long-press a product." icon="checkbox-outline"
+                onPress={() => { onClose(); onSelectMode(); }} />
             </ScrollView>
           </SafeAreaView>
         </Animated.View>
@@ -100,18 +109,53 @@ function ProductsPanel({ open, view, onView, onClose, onPosGroups }) {
   );
 }
 
-/** Turn a whole POS category on or off (only in-stock items when turning on). */
+/** Groups never ticked by default: age-restricted (no 18+ check yet). */
+const AGE_RESTRICTED = /cigar|tobacco|vape|alcoholic|liquor|wine|beer|\bgin\b|rum\b|brandy/i;
+
+/**
+ * Turn many POS groups on at once: every group is ticked except age-restricted ones, then one
+ * button turns on the in-stock items of all ticked groups. Each group can also be turned off.
+ */
 function CategorySheet({ open, onClose, call, onDone }) {
   const cats = useLoader(() => (open ? call("/categories") : Promise.resolve(null)), [open]);
-  const [busy, setBusy] = useState(null);
+  const [ticked, setTicked] = useState(null); // Set of group ids
+  const [busy, setBusy] = useState(null); // group id, or "MANY"
+  const [progress, setProgress] = useState(null);
   const [error, setError] = useState(null);
+  const groups = cats.data?.posCategories || [];
+
+  useEffect(() => {
+    if (open && cats.data && ticked === null) setTicked(new Set(groups.filter((g) => !AGE_RESTRICTED.test(g.name)).map((g) => g.id)));
+    if (!open) { setTicked(null); setProgress(null); }
+  }, [open, cats.data]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return null;
 
-  async function run(cat, onSale) {
+  const tick = (id) => setTicked((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const chosen = groups.filter((g) => ticked?.has(g.id));
+
+  async function turnOnMany() {
+    setBusy("MANY"); setError(null);
+    let changed = 0;
+    try {
+      for (let i = 0; i < chosen.length; i++) {
+        setProgress(`${i + 1} of ${chosen.length}: ${chosen[i].name}`);
+        const json = await call("/products/on-sale", { method: "POST", body: { onSale: true, posCategoryId: chosen[i].id, onlyInStock: true } });
+        changed += json.result.changed || 0;
+      }
+      onDone(`${changed} product${changed === 1 ? "" : "s"} turned on in ${chosen.length} group${chosen.length === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(null); setProgress(null);
+      cats.reload();
+    }
+  }
+
+  async function turnOff(cat) {
     setBusy(cat.id); setError(null);
     try {
-      const json = await call("/products/on-sale", { method: "POST", body: { onSale, posCategoryId: cat.id, onlyInStock: onSale } });
-      onDone(`${cat.name}: ${json.result.changed} product${json.result.changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}.`);
+      const json = await call("/products/on-sale", { method: "POST", body: { onSale: false, posCategoryId: cat.id } });
+      onDone(`${cat.name}: ${json.result.changed} product${json.result.changed === 1 ? "" : "s"} turned off.`);
       cats.reload();
     } catch (err) {
       setError(err);
@@ -123,22 +167,39 @@ function CategorySheet({ open, onClose, call, onDone }) {
   return (
     <Modal animationType="slide" visible onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.paper }}>
-        <ScrollView contentContainerStyle={{ padding: 16 }}>
-          <Text style={s.title}>POS categories</Text>
-          <Body muted style={{ marginBottom: 12 }}>Turn on a whole category at once. Only items with stock are turned on.</Body>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24 }}>
+          <Text style={s.title}>Turn on by POS group</Text>
+          <Body muted style={{ marginBottom: 8 }}>Tick the groups to sell on Sentroh. Only items with stock are turned on. Cigarettes and alcohol are not ticked: they need an age check first.</Body>
+          <View style={[s.row, { marginBottom: 8 }]}>
+            <Chip label="Tick all" onPress={() => setTicked(new Set(groups.map((g) => g.id)))} />
+            <Chip label="Untick all" onPress={() => setTicked(new Set())} />
+          </View>
           <Notice error={error || cats.error} />
-          {!cats.data ? <Loading /> : cats.data.posCategories.length === 0 ? <Empty title="No POS categories">Your products are not from Hatid POS.</Empty> : cats.data.posCategories.map((c) => (
-            <Card key={c.id}>
-              <Text style={[s.body, { fontWeight: "700" }]}>{c.name}</Text>
-              <Text style={s.sub}>{c.onSaleCount} of {c.productCount} on sale</Text>
-              <View style={[s.row, { marginTop: 8 }]}>
-                <Button title="Turn on in-stock" style={{ flex: 1, marginRight: 8 }} busy={busy === c.id} onPress={() => run(c, true)} />
-                <Button title="Turn all off" kind="secondary" style={{ flex: 1 }} disabled={busy === c.id} onPress={() => run(c, false)} />
-              </View>
-            </Card>
-          ))}
-          <Button title="Done" kind="secondary" onPress={onClose} />
+          {!cats.data ? <Loading /> : groups.length === 0 ? <Empty title="No POS groups">Your products are not from Hatid POS.</Empty> : groups.map((c) => {
+            const on = ticked?.has(c.id);
+            return (
+              <Pressable key={c.id} onPress={() => tick(c.id)} accessibilityRole="checkbox" accessibilityState={{ checked: !!on }}
+                style={[s.card, s.row, { paddingVertical: 10 }]}>
+                <Ionicons name={on ? "checkbox" : "square-outline"} size={24} color={C.ink} style={{ marginRight: 10 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.body, { fontWeight: "700" }]}>{c.name}{AGE_RESTRICTED.test(c.name) ? "  (18+)" : ""}</Text>
+                  <Text style={s.sub}>{c.onSaleCount} of {c.productCount} on sale</Text>
+                </View>
+                {c.onSaleCount > 0 ? (
+                  <Pressable onPress={() => turnOff(c)} disabled={!!busy} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Turn all ${c.name} off`}>
+                    <Text style={{ color: C.red, fontWeight: "700" }}>{busy === c.id ? "…" : "Turn off"}</Text>
+                  </Pressable>
+                ) : null}
+              </Pressable>
+            );
+          })}
         </ScrollView>
+        <View style={{ padding: 16, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface }}>
+          {progress ? <Text style={[s.sub, { marginBottom: 6 }]}>Turning on {progress}…</Text> : null}
+          <Button title={`Turn on in-stock items (${chosen.length} group${chosen.length === 1 ? "" : "s"})`}
+            busy={busy === "MANY"} disabled={!chosen.length || !!busy} onPress={turnOnMany} />
+          <Button title="Done" kind="secondary" style={{ marginTop: 8 }} disabled={busy === "MANY"} onPress={onClose} />
+        </View>
       </SafeAreaView>
     </Modal>
   );
@@ -157,6 +218,33 @@ export default function Products() {
   const [failure, setFailure] = useState(null);
   const [categories, setCategories] = useState(false);
   const [panel, setPanel] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const select = useCallback((id) => {
+    setSelecting(true);
+    setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  }, []);
+  const endSelect = () => { setSelecting(false); setSelected(new Set()); };
+
+  async function bulkOnSale(onSale) {
+    const ids = [...selected];
+    setBulkBusy(true); setFailure(null);
+    try {
+      let changed = 0;
+      for (let i = 0; i < ids.length; i += 500) {
+        const json = await call("/products/on-sale", { method: "POST", body: { onSale, productIds: ids.slice(i, i + 500) } });
+        changed += json.result?.changed ?? 0;
+      }
+      toast(`${changed} product${changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}.`);
+      endSelect();
+      setPage(1); reload();
+    } catch (err) {
+      setFailure(err);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
   const viewLabel = VIEWS.find(([v]) => v === view)?.[1];
 
   useEffect(() => { const t = setTimeout(() => setQuery(search.trim()), 350); return () => clearTimeout(t); }, [search]);
@@ -227,6 +315,15 @@ export default function Products() {
         </Pressable>
         <TextInput placeholder="Search products" placeholderTextColor={C.inkSoft} value={search} onChangeText={setSearch} style={[s.input, { flex: 1, marginBottom: 0 }]} returnKeyType="search" />
       </View>
+      {selecting ? (
+        <View style={[s.row, { paddingHorizontal: 16, paddingBottom: 8, justifyContent: "space-between" }]}>
+          <Text style={[s.body, { fontWeight: "800" }]}>{selected.size} selected</Text>
+          <View style={s.row}>
+            <Chip label={`Select all shown (${items.length})`} onPress={() => setSelected(new Set(items.map((p) => p.id)))} />
+            <Chip label="Cancel" onPress={endSelect} />
+          </View>
+        </View>
+      ) : null}
       {view !== "ALL" ? (
         <View style={{ paddingHorizontal: 16, paddingBottom: 8, flexDirection: "row" }}>
           <Chip label={`Showing: ${viewLabel}  ✕`} active onPress={() => setView("ALL")} />
@@ -241,7 +338,9 @@ export default function Products() {
           keyExtractor={(p) => p.id}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => (page === 1 ? refresh() : setPage(1))} tintColor={C.teal} />}
-          renderItem={({ item }) => <ProductRow p={item} toggling={toggling === item.id} onToggle={toggle} onPrefetch={loadProduct} onOpen={openProduct} />}
+          extraData={selected}
+          renderItem={({ item }) => <ProductRow p={item} toggling={toggling === item.id} onToggle={toggle} onPrefetch={loadProduct} onOpen={openProduct}
+            selecting={selecting} selected={selected.has(item.id)} onSelect={select} />}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={9}
@@ -252,7 +351,13 @@ export default function Products() {
           ListEmptyComponent={<Empty title={query ? "No products match" : "No products here"}>{canEdit && !query ? "Tap + to add your first product." : null}</Empty>}
         />
       )}
-      <ProductsPanel open={panel} view={view} onView={setView} onClose={() => setPanel(false)} onPosGroups={() => setCategories(true)} />
+      {selecting ? (
+        <View style={[s.row, { padding: 12, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface }]}>
+          <Button title={`Turn on (${selected.size})`} style={{ flex: 1, marginRight: 8 }} busy={bulkBusy} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(true)} />
+          <Button title="Turn off" kind="secondary" style={{ flex: 1 }} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(false)} />
+        </View>
+      ) : null}
+      <ProductsPanel open={panel} onSelectMode={() => setSelecting(true)} view={view} onView={setView} onClose={() => setPanel(false)} onPosGroups={() => setCategories(true)} />
       <CategorySheet open={categories} call={call} onClose={() => { setCategories(false); setPage(1); reload(); }} onDone={toast} />
     </View>
   );
