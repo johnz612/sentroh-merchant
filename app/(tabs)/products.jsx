@@ -26,10 +26,12 @@ const VIEWS = [
 const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, toggling, selecting, selected, onSelect }) {
   return (
     <Pressable onPress={() => (selecting ? onSelect(p.id) : onOpen(p.id))} onPressIn={() => !selecting && onPrefetch(p.id)}
-      onLongPress={() => onSelect(p.id)} delayLongPress={350}
-      accessibilityRole={selecting ? "checkbox" : "button"} accessibilityState={selecting ? { checked: selected } : undefined}>
-      <View style={[s.card, s.row, { paddingVertical: 10 }, selected ? { borderColor: C.ink, borderWidth: 2 } : null]}>
-        {selecting ? <Ionicons name={selected ? "checkbox" : "square-outline"} size={24} color={C.ink} style={{ marginRight: 10 }} /> : null}
+      onLongPress={() => onSelect(p.id)} delayLongPress={350} accessibilityRole="button">
+      <View style={[s.card, s.row, { paddingVertical: 10, paddingLeft: 4 }, selected ? { borderColor: C.ink, borderWidth: 2 } : null]}>
+        <Pressable onPress={() => onSelect(p.id)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
+          accessibilityLabel={`Select ${p.displayName || p.name}`} style={{ padding: 8, marginRight: 2 }}>
+          <Ionicons name={selected ? "checkbox" : "square-outline"} size={24} color={selected ? C.ink : C.inkSoft} />
+        </Pressable>
         {p.thumbnailUrl || p.imageUrl
           ? <ProductImage uri={p.thumbnailUrl || p.imageUrl} style={{ width: 52, height: 52, borderRadius: 8, marginRight: 12 }} recyclingKey={p.id} transition={100} />
           : <View style={{ width: 52, height: 52, borderRadius: 8, marginRight: 12, backgroundColor: C.paper, alignItems: "center", justifyContent: "center" }}><Ionicons name="image-outline" size={22} color={C.inkSoft} /></View>}
@@ -46,12 +48,8 @@ const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, t
           ) : null}
           {p.hiddenReason === "HIDDEN_BY_SENTROH" && p.hiddenBySentrohReason ? <Text style={[s.sub, { color: C.red }]}>{p.hiddenBySentrohReason}</Text> : null}
         </View>
-        {selecting ? (
-          <Text style={[s.sub, { fontWeight: "700", color: p.onSale ? C.green : C.inkSoft }]}>{p.onSale ? "On" : "Off"}</Text>
-        ) : (
-          <Switch value={p.onSale} onValueChange={(v) => onToggle(p, v)} disabled={toggling}
-            trackColor={{ true: C.teal, false: "#CFCFCA" }} thumbColor="#fff" accessibilityLabel={`On sale: ${p.name}`} />
-        )}
+        <Switch value={p.onSale} onValueChange={(v) => onToggle(p, v)} disabled={toggling || selecting}
+          trackColor={{ true: C.teal, false: "#CFCFCA" }} thumbColor="#fff" accessibilityLabel={`On sale: ${p.name}`} />
       </View>
     </Pressable>
   );
@@ -62,7 +60,7 @@ const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, t
  * product tools such as turning a whole POS group on. Kept apart from the product list so
  * these never look like the categories customers browse.
  */
-function ProductsPanel({ open, view, onView, onClose, onPosGroups, onSelectMode }) {
+function ProductsPanel({ open, view, onView, onClose, onPosGroups }) {
   const width = Math.min(320, Dimensions.get("window").width * 0.82);
   const x = useRef(new Animated.Value(-width)).current;
   useEffect(() => {
@@ -98,8 +96,6 @@ function ProductsPanel({ open, view, onView, onClose, onPosGroups, onSelectMode 
               <Text style={[s.label, { paddingHorizontal: 16, marginBottom: 4 }]}>TOOLS</Text>
               <Row label="Turn on by POS group" sub="Many POS groups at once (only items with stock)" icon="layers-outline"
                 onPress={() => { onClose(); onPosGroups(); }} />
-              <Row label="Select products" sub="Tick many, then turn them on or off together. Tip: long-press a product." icon="checkbox-outline"
-                onPress={() => { onClose(); onSelectMode(); }} />
             </ScrollView>
           </SafeAreaView>
         </Animated.View>
@@ -218,14 +214,13 @@ export default function Products() {
   const [failure, setFailure] = useState(null);
   const [categories, setCategories] = useState(false);
   const [panel, setPanel] = useState(false);
-  const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
+  const selecting = selected.size > 0;
   const [bulkBusy, setBulkBusy] = useState(false);
   const select = useCallback((id) => {
-    setSelecting(true);
     setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   }, []);
-  const endSelect = () => { setSelecting(false); setSelected(new Set()); };
+  const endSelect = () => setSelected(new Set());
 
   async function bulkOnSale(onSale) {
     const ids = [...selected];
@@ -315,13 +310,17 @@ export default function Products() {
         </Pressable>
         <TextInput placeholder="Search products" placeholderTextColor={C.inkSoft} value={search} onChangeText={setSearch} style={[s.input, { flex: 1, marginBottom: 0 }]} returnKeyType="search" />
       </View>
-      {selecting ? (
-        <View style={[s.row, { paddingHorizontal: 16, paddingBottom: 8, justifyContent: "space-between" }]}>
-          <Text style={[s.body, { fontWeight: "800" }]}>{selected.size} selected</Text>
-          <View style={s.row}>
-            <Chip label={`Select all shown (${items.length})`} onPress={() => setSelected(new Set(items.map((p) => p.id)))} />
-            <Chip label="Cancel" onPress={endSelect} />
-          </View>
+      {items.length ? (
+        <View style={[s.row, { paddingHorizontal: 20, paddingBottom: 6, justifyContent: "space-between" }]}>
+          <Text style={[s.sub, { fontWeight: selecting ? "800" : "400", color: selecting ? C.ink : C.inkSoft }]}>
+            {selecting ? `${selected.size} selected` : "Tick products to turn many on or off"}
+          </Text>
+          <Pressable hitSlop={10} accessibilityRole="button"
+            onPress={() => (selected.size === items.length ? endSelect() : setSelected(new Set(items.map((p) => p.id))))}>
+            <Text style={{ color: C.ink, fontWeight: "700", textDecorationLine: "underline" }}>
+              {selected.size === items.length ? "Clear" : `Select all (${items.length})`}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
       {view !== "ALL" ? (
@@ -354,10 +353,13 @@ export default function Products() {
       {selecting ? (
         <View style={[s.row, { padding: 12, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface }]}>
           <Button title={`Turn on (${selected.size})`} style={{ flex: 1, marginRight: 8 }} busy={bulkBusy} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(true)} />
-          <Button title="Turn off" kind="secondary" style={{ flex: 1 }} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(false)} />
+          <Button title="Turn off" kind="secondary" style={{ flex: 1, marginRight: 8 }} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(false)} />
+          <Pressable onPress={endSelect} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear selection" style={{ padding: 6 }}>
+            <Ionicons name="close" size={24} color={C.ink} />
+          </Pressable>
         </View>
       ) : null}
-      <ProductsPanel open={panel} onSelectMode={() => setSelecting(true)} view={view} onView={setView} onClose={() => setPanel(false)} onPosGroups={() => setCategories(true)} />
+      <ProductsPanel open={panel} view={view} onView={setView} onClose={() => setPanel(false)} onPosGroups={() => setCategories(true)} />
       <CategorySheet open={categories} call={call} onClose={() => { setCategories(false); setPage(1); reload(); }} onDone={toast} />
     </View>
   );
