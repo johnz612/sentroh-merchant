@@ -11,6 +11,7 @@ import { usePinPick } from "@/lib/pinPick";
 import { useSession } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 import { C } from "@/lib/theme";
+import { clearDevUser } from "@/lib/devSignIn";
 
 /** Shown to signed-in people with no store: register one (it waits for Sentroh's approval). */
 export default function Register() {
@@ -88,7 +89,9 @@ export default function Register() {
 
   async function signOut() {
     await unregisterPush();
+    await clearDevUser();
     await supabase.auth.signOut();
+    await useSession.getState().load(); // DEV accounts have no Supabase session to sign out of
   }
 
   return (

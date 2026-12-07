@@ -13,6 +13,7 @@ import { useSession } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 import { C } from "@/lib/theme";
 import { StoreShopCategory } from "@/components/ShopCategoryPicker";
+import { clearDevUser } from "@/lib/devSignIn";
 
 const PAUSES = [["30", "30 min"], ["60", "1 hour"], ["120", "2 hours"], ["END_OF_DAY", "Rest of today"]];
 
@@ -99,7 +100,9 @@ export default function Store() {
 
   async function signOut() {
     await unregisterPush();
+    await clearDevUser();
     await supabase.auth.signOut();
+    await useSession.getState().load(); // DEV accounts have no Supabase session to sign out of
   }
 
   return (

@@ -3,6 +3,7 @@ import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } fr
 import { Text } from "@/components/AppText";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import DevSignIn from "@/components/DevSignIn";
 import { Button, Field, Notice, s } from "@/components/ui";
 import { useSession } from "@/lib/session";
 import { normalizePhone, supabase } from "@/lib/supabase";
@@ -110,6 +111,7 @@ export default function SignIn() {
         </View>
         <ScrollView style={{ flex: 1, backgroundColor: C.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20 }}
           contentContainerStyle={{ padding: 24 }} keyboardShouldPersistTaps="handled">
+          <DevSignIn role="STORE" onSignedIn={load} />
           {step === "password" ? (
             <>
               <Text style={[s.title, { fontSize: 22, marginBottom: 12 }]}>Sign in</Text>
