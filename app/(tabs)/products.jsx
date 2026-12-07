@@ -11,7 +11,6 @@ import { Body, Button, Card, Chip, Empty, Loading, Notice, s, Skeleton } from "@
 import { cached, prefetch, updateCached } from "@/lib/cache";
 import { money, WHY_HIDDEN } from "@/lib/format";
 import { C } from "@/lib/theme";
-import { toast } from "@/lib/toast";
 
 const VIEWS = [
   ["ALL", "All products", "albums-outline"],
@@ -222,6 +221,8 @@ export default function Products() {
   const selecting = allMatching || selected.size > 0;
   const isSelected = (id) => (allMatching ? !except.has(id) : selected.has(id));
   const [bulkBusy, setBulkBusy] = useState(false);
+  // Result of a bulk change: stays on screen until closed (a toast is gone before it can be read).
+  const [result, setResult] = useState(null);
   const select = useCallback((id) => {
     if (allMatching) return setExcept((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
     setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -240,7 +241,10 @@ export default function Products() {
           r.skippedAgeRestricted ? `${r.skippedAgeRestricted} cigarettes/alcohol (18+)` : null,
           r.skippedNotReady ? `${r.skippedNotReady} dishes not ready` : null,
         ].filter(Boolean);
-        toast(`${r.changed ?? 0} product${r.changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}.${skipped.length ? ` Skipped ${skipped.join(", ")}.` : ""}`);
+        setResult({
+          title: `${(r.changed ?? 0).toLocaleString()} product${r.changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}`,
+          lines: skipped.length ? [`Left off: ${skipped.join(", ")}.`, r.skippedNoStock ? "Items with no stock can be turned on when they are restocked (☰ → Off)." : null].filter(Boolean) : [],
+        });
         endSelect();
         setPage(1); reload();
       } catch (err) {
@@ -257,7 +261,7 @@ export default function Products() {
         const json = await call("/products/on-sale", { method: "POST", body: { onSale, productIds: ids.slice(i, i + 500) } });
         changed += json.result?.changed ?? 0;
       }
-      toast(`${changed} product${changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}.`);
+      setResult({ title: `${changed.toLocaleString()} product${changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}`, lines: [] });
       endSelect();
       setPage(1); reload();
     } catch (err) {
@@ -357,6 +361,18 @@ export default function Products() {
         </View>
       ) : null}
       <View style={{ paddingHorizontal: 16 }}>
+        {result ? (
+          <View style={{ backgroundColor: C.greenWash, borderRadius: 12, padding: 12, marginBottom: 8, flexDirection: "row" }} accessibilityLiveRegion="polite">
+            <Ionicons name="checkmark-circle" size={22} color={C.green} style={{ marginRight: 8, marginTop: 1 }} />
+            <View style={{ flex: 1 }}>
+              <Text style={[s.body, { fontWeight: "800", color: C.green }]}>{result.title}</Text>
+              {result.lines.map((l) => <Text key={l} style={[s.sub, { color: C.ink, marginTop: 2 }]}>{l}</Text>)}
+            </View>
+            <Pressable onPress={() => setResult(null)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
+              <Ionicons name="close" size={22} color={C.ink} />
+            </Pressable>
+          </View>
+        ) : null}
         <Notice error={failure || error} />
       </View>
       {loading && items.length === 0 ? <Skeleton rows={8} what="Loading products" /> : (
@@ -388,7 +404,8 @@ export default function Products() {
         </View>
       ) : null}
       <ProductsPanel open={panel} view={view} onView={setView} onClose={() => setPanel(false)} onPosGroups={() => setCategories(true)} />
-      <CategorySheet open={categories} call={call} onClose={() => { setCategories(false); setPage(1); reload(); }} onDone={toast} />
+      <CategorySheet open={categories} call={call} onClose={() => { setCategories(false); setPage(1); reload(); }}
+        onDone={(msg) => setResult({ title: msg, lines: [] })} />
     </View>
   );
 }
