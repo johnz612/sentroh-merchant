@@ -215,16 +215,42 @@ export default function Products() {
   const [categories, setCategories] = useState(false);
   const [panel, setPanel] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
-  const selecting = selected.size > 0;
+  // "Select all": every product matching the filter and search, loaded or not (the server
+  // finds them). Unticking one then leaves it out (except).
+  const [allMatching, setAllMatching] = useState(false);
+  const [except, setExcept] = useState(() => new Set());
+  const selecting = allMatching || selected.size > 0;
+  const isSelected = (id) => (allMatching ? !except.has(id) : selected.has(id));
   const [bulkBusy, setBulkBusy] = useState(false);
   const select = useCallback((id) => {
+    if (allMatching) return setExcept((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
     setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  }, []);
-  const endSelect = () => setSelected(new Set());
+  }, [allMatching]);
+  const endSelect = () => { setSelected(new Set()); setAllMatching(false); setExcept(new Set()); };
+  useEffect(() => { endSelect(); }, [view, query, storeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function bulkOnSale(onSale) {
-    const ids = [...selected];
     setBulkBusy(true); setFailure(null);
+    if (allMatching) {
+      try {
+        const json = await call("/products/on-sale/matching", { method: "POST", body: { onSale, view, search: query, onlyInStock: true, exceptIds: [...except] } });
+        const r = json.result || {};
+        const skipped = [
+          r.skippedNoStock ? `${r.skippedNoStock} with no stock` : null,
+          r.skippedAgeRestricted ? `${r.skippedAgeRestricted} cigarettes/alcohol (18+)` : null,
+          r.skippedNotReady ? `${r.skippedNotReady} dishes not ready` : null,
+        ].filter(Boolean);
+        toast(`${r.changed ?? 0} product${r.changed === 1 ? "" : "s"} turned ${onSale ? "on" : "off"}.${skipped.length ? ` Skipped ${skipped.join(", ")}.` : ""}`);
+        endSelect();
+        setPage(1); reload();
+      } catch (err) {
+        setFailure(err);
+      } finally {
+        setBulkBusy(false);
+      }
+      return;
+    }
+    const ids = [...selected];
     try {
       let changed = 0;
       for (let i = 0; i < ids.length; i += 500) {
@@ -250,6 +276,8 @@ export default function Products() {
     () => call("/products", { query: listQuery(page) }), [storeId, view, query, page],
     { key: keyFor("/products", listQuery(page)) },
   );
+  const total = data?.pagination?.total ?? items.length;
+  const selectedCount = allMatching ? Math.max(0, total - except.size) : selected.size;
 
   const shownOnce = useRef(false);
   useEffect(() => {
@@ -312,13 +340,13 @@ export default function Products() {
       </View>
       {items.length ? (
         <View style={[s.row, { paddingHorizontal: 20, paddingBottom: 6, justifyContent: "space-between" }]}>
-          <Text style={[s.sub, { fontWeight: selecting ? "800" : "400", color: selecting ? C.ink : C.inkSoft }]}>
-            {selecting ? `${selected.size} selected` : "Tick products to turn many on or off"}
+          <Text style={[s.sub, { flex: 1, fontWeight: selecting ? "800" : "400", color: selecting ? C.ink : C.inkSoft }]}>
+            {selecting ? `${selectedCount.toLocaleString()} selected${allMatching ? (view === "ALL" && !query ? " (all products)" : " (all shown)") : ""}` : "Tick products to turn many on or off"}
           </Text>
           <Pressable hitSlop={10} accessibilityRole="button"
-            onPress={() => (selected.size === items.length ? endSelect() : setSelected(new Set(items.map((p) => p.id))))}>
+            onPress={() => (allMatching ? endSelect() : (setSelected(new Set()), setExcept(new Set()), setAllMatching(true)))}>
             <Text style={{ color: C.ink, fontWeight: "700", textDecorationLine: "underline" }}>
-              {selected.size === items.length ? "Clear" : `Select all (${items.length})`}
+              {allMatching ? "Clear" : `Select all (${total.toLocaleString()})`}
             </Text>
           </Pressable>
         </View>
@@ -337,9 +365,9 @@ export default function Products() {
           keyExtractor={(p) => p.id}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => (page === 1 ? refresh() : setPage(1))} tintColor={C.teal} />}
-          extraData={selected}
+          extraData={[selected, allMatching, except]}
           renderItem={({ item }) => <ProductRow p={item} toggling={toggling === item.id} onToggle={toggle} onPrefetch={loadProduct} onOpen={openProduct}
-            selecting={selecting} selected={selected.has(item.id)} onSelect={select} />}
+            selecting={selecting} selected={isSelected(item.id)} onSelect={select} />}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={9}
@@ -352,8 +380,8 @@ export default function Products() {
       )}
       {selecting ? (
         <View style={[s.row, { padding: 12, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface }]}>
-          <Button title={`Turn on (${selected.size})`} style={{ flex: 1, marginRight: 8 }} busy={bulkBusy} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(true)} />
-          <Button title="Turn off" kind="secondary" style={{ flex: 1, marginRight: 8 }} disabled={!selected.size || bulkBusy} onPress={() => bulkOnSale(false)} />
+          <Button title={`Turn on (${selectedCount.toLocaleString()})`} style={{ flex: 1, marginRight: 8 }} busy={bulkBusy} disabled={!selectedCount || bulkBusy} onPress={() => bulkOnSale(true)} />
+          <Button title="Turn off" kind="secondary" style={{ flex: 1, marginRight: 8 }} disabled={!selectedCount || bulkBusy} onPress={() => bulkOnSale(false)} />
           <Pressable onPress={endSelect} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear selection" style={{ padding: 6 }}>
             <Ionicons name="close" size={24} color={C.ink} />
           </Pressable>
