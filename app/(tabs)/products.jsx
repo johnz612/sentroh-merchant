@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FlatList, Modal, Pressable, RefreshControl, ScrollView, Switch, View } from "react-native";
+import { Animated, Dimensions, FlatList, Modal, Pressable, RefreshControl, ScrollView, Switch, View } from "react-native";
 import { Text, TextInput } from "@/components/AppText";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -13,7 +13,14 @@ import { money, WHY_HIDDEN } from "@/lib/format";
 import { C } from "@/lib/theme";
 import { toast } from "@/lib/toast";
 
-const VIEWS = [["ALL", "All"], ["ON_SALE", "On sale"], ["OFF", "Off"], ["SOLD_OUT_TODAY", "Sold out today"], ["OUT_OF_STOCK", "Out of stock"], ["HIDDEN_BY_SENTROH", "Hidden by Sentroh"]];
+const VIEWS = [
+  ["ALL", "All products", "albums-outline"],
+  ["ON_SALE", "On sale", "checkmark-circle-outline"],
+  ["OFF", "Off", "remove-circle-outline"],
+  ["SOLD_OUT_TODAY", "Sold out today", "time-outline"],
+  ["OUT_OF_STOCK", "Out of stock", "cube-outline"],
+  ["HIDDEN_BY_SENTROH", "Hidden by Sentroh", "eye-off-outline"],
+];
 
 
 const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, toggling }) {
@@ -42,6 +49,56 @@ const ProductRow = memo(function ProductRow({ p, onToggle, onOpen, onPrefetch, t
     </Pressable>
   );
 });
+
+/**
+ * Side panel (slides in from the left, tap outside to hide): which products to show, and
+ * product tools such as turning a whole POS group on. Kept apart from the product list so
+ * these never look like the categories customers browse.
+ */
+function ProductsPanel({ open, view, onView, onClose, onPosGroups }) {
+  const width = Math.min(320, Dimensions.get("window").width * 0.82);
+  const x = useRef(new Animated.Value(-width)).current;
+  useEffect(() => {
+    if (open) Animated.timing(x, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+    else x.setValue(-width);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!open) return null;
+
+  const Row = ({ label, sub, icon, active, onPress }) => (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: !!active }}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", paddingVertical: 12, paddingHorizontal: 16,
+        backgroundColor: active ? C.mangoWash : pressed ? C.soft : "transparent", borderRadius: 10 })}>
+      <Ionicons name={icon} size={20} color={C.ink} style={{ marginRight: 12 }} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 16, fontWeight: active ? "800" : "600", color: C.ink }}>{label}</Text>
+        {sub ? <Text style={[s.sub, { fontSize: 13 }]}>{sub}</Text> : null}
+      </View>
+      {active ? <Ionicons name="checkmark" size={20} color={C.ink} /> : null}
+    </Pressable>
+  );
+
+  return (
+    <Modal transparent visible animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, flexDirection: "row" }}>
+        <Animated.View style={{ width, backgroundColor: C.surface, transform: [{ translateX: x }], elevation: 8 }}>
+          <SafeAreaView style={{ flex: 1 }}>
+            <ScrollView contentContainerStyle={{ padding: 8, paddingTop: 16 }}>
+              <Text style={[s.label, { paddingHorizontal: 16, marginBottom: 4 }]}>SHOW</Text>
+              {VIEWS.map(([v, label, icon]) => (
+                <Row key={v} label={label} icon={icon} active={view === v} onPress={() => { onView(v); onClose(); }} />
+              ))}
+              <View style={{ height: 1, backgroundColor: C.line, marginVertical: 12, marginHorizontal: 16 }} />
+              <Text style={[s.label, { paddingHorizontal: 16, marginBottom: 4 }]}>TOOLS</Text>
+              <Row label="Turn on by POS group" sub="Put a whole POS category on sale at once" icon="layers-outline"
+                onPress={() => { onClose(); onPosGroups(); }} />
+            </ScrollView>
+          </SafeAreaView>
+        </Animated.View>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={onClose} accessibilityLabel="Hide panel" />
+      </View>
+    </Modal>
+  );
+}
 
 /** Turn a whole POS category on or off (only in-stock items when turning on). */
 function CategorySheet({ open, onClose, call, onDone }) {
@@ -99,6 +156,8 @@ export default function Products() {
   const [toggling, setToggling] = useState(null);
   const [failure, setFailure] = useState(null);
   const [categories, setCategories] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const viewLabel = VIEWS.find(([v]) => v === view)?.[1];
 
   useEffect(() => { const t = setTimeout(() => setQuery(search.trim()), 350); return () => clearTimeout(t); }, [search]);
   useEffect(() => { setPage(1); }, [view, query, storeId]);
@@ -160,15 +219,19 @@ export default function Products() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
-        <TextInput placeholder="Search products" placeholderTextColor={C.inkSoft} value={search} onChangeText={setSearch} style={[s.input, { marginBottom: 8 }]} returnKeyType="search" />
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
+        <Pressable onPress={() => setPanel(true)} accessibilityRole="button" accessibilityLabel={`Show and tools. Now showing: ${viewLabel}`}
+          hitSlop={6} style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 12, marginRight: 8, alignItems: "center", justifyContent: "center",
+            backgroundColor: view === "ALL" ? C.soft : C.mango, opacity: pressed ? 0.7 : 1 })}>
+          <Ionicons name="menu" size={24} color={C.ink} />
+        </Pressable>
+        <TextInput placeholder="Search products" placeholderTextColor={C.inkSoft} value={search} onChangeText={setSearch} style={[s.input, { flex: 1, marginBottom: 0 }]} returnKeyType="search" />
       </View>
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-          {VIEWS.map(([v, label]) => <Chip key={v} label={label} active={view === v} onPress={() => setView(v)} />)}
-          <Chip label="POS categories" onPress={() => setCategories(true)} />
-        </ScrollView>
-      </View>
+      {view !== "ALL" ? (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 8, flexDirection: "row" }}>
+          <Chip label={`Showing: ${viewLabel}  ✕`} active onPress={() => setView("ALL")} />
+        </View>
+      ) : null}
       <View style={{ paddingHorizontal: 16 }}>
         <Notice error={failure || error} />
       </View>
@@ -189,6 +252,7 @@ export default function Products() {
           ListEmptyComponent={<Empty title={query ? "No products match" : "No products here"}>{canEdit && !query ? "Tap + to add your first product." : null}</Empty>}
         />
       )}
+      <ProductsPanel open={panel} view={view} onView={setView} onClose={() => setPanel(false)} onPosGroups={() => setCategories(true)} />
       <CategorySheet open={categories} call={call} onClose={() => { setCategories(false); setPage(1); reload(); }} onDone={toast} />
     </View>
   );
